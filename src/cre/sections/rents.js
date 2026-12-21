@@ -48,13 +48,65 @@ export const FMR_DEFINITION =
 /** Label of the Zillow 12-month change row; the At a glance card reads it. */
 export const ZORI_CHANGE_12M_LABEL = 'Zillow rent, 12-month change';
 
+// Restore metadata only from the exact labels and notes written by older
+// rent snapshots. Keep explicit row metadata and leave saved data intact.
+export function exportMetricRows(section) {
+  const rows = section.values || [];
+  if (section.id !== 'rents') return rows;
+  const indexLabel =
+    /^Zillow rent index \(ZORI\), (ZIP \d{5}), (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}$/;
+  const index = rows.find((row) => indexLabel.test(row.label));
+  return rows.map((row) => {
+    if (row.source || row.sourceUrls?.length) return row;
+    if (/^HUD Fair Market Rent \(FMR\), [123]BR$/.test(row.label)) {
+      const note = String(row.note || '');
+      const detail = note.startsWith(FMR_DEFINITION + '. ')
+        ? /^(?:Small Area FMR, (ZIP \d{5})|(FMR area [^;]+)), (FY\d{4}|current year);/.exec(
+            note.slice(FMR_DEFINITION.length + 2),
+          )
+        : null;
+      return {
+        source: detail?.[1]
+          ? 'HUD Small Area Fair Market Rent'
+          : 'HUD Fair Market Rent',
+        sourceUrls: [HUD_URL],
+        geography: detail?.[1] || detail?.[2] || 'FMR geography unavailable',
+        vintage: detail?.[3],
+        ...row,
+      };
+    }
+    if (
+      index &&
+      (row === index ||
+        row.label === ZORI_CHANGE_12M_LABEL ||
+        row.label === 'Zillow rent, 36-month change')
+    ) {
+      return {
+        source: 'Zillow Observed Rent Index (ZORI)',
+        sourceUrls: [CREDIT.url],
+        geography: indexLabel.exec(index.label)[1],
+        observationDate: index.observationDate,
+        ...row,
+      };
+    }
+    return row;
+  });
+}
+
 /**
  * ZORI value rows. Changes the file cannot support are left out, not zeroed.
  * @param {object} zori - zoriForZip output.
  */
 export function zoriRows(zori) {
+  const metadata = {
+    source: 'Zillow Observed Rent Index (ZORI)',
+    sourceUrls: [CREDIT.url],
+    geography: `ZIP ${zori.zip}`,
+    observationDate: zori.latest.date,
+  };
   const rows = [
     {
+      ...metadata,
       label: `Zillow rent index (ZORI), ZIP ${zori.zip}, ${monthLabel(zori.latest.date)}`,
       value: Math.round(zori.latest.value),
       unit: '$/mo',
@@ -63,13 +115,13 @@ export function zoriRows(zori) {
       // compounds the rounding error (e.g. $2,079 x 12 = $24,948 vs the
       // correct $2,078.65 x 12 = $24,943.80, which rounds to $24,944).
       annualPerUnit: Math.round(zori.latest.value * 12),
-      observationDate: zori.latest.date,
       vintage: monthLabel(zori.latest.date),
       note: `${money(zori.latest.value * 12)} per unit per year; smoothed typical asking rent, all homes plus multifamily`,
     },
   ];
   if (zori.change12mPct !== null && zori.change12mPct !== undefined) {
     rows.push({
+      ...metadata,
       label: ZORI_CHANGE_12M_LABEL,
       value: zori.change12mPct,
       unit: '%',
@@ -78,6 +130,7 @@ export function zoriRows(zori) {
   }
   if (zori.change36mPct !== null && zori.change36mPct !== undefined) {
     rows.push({
+      ...metadata,
       label: 'Zillow rent, 36-month change',
       value: zori.change36mPct,
       unit: '%',
@@ -106,6 +159,11 @@ export function fmrRows(fmr) {
   ]
     .filter(([key]) => Number.isFinite(fmr.rents?.[key]))
     .map(([key, name]) => ({
+      source: fmr.smallArea
+        ? 'HUD Small Area Fair Market Rent'
+        : 'HUD Fair Market Rent',
+      sourceUrls: [HUD_URL],
+      geography: fmr.smallArea ? `ZIP ${fmr.zip}` : where,
       label: `HUD Fair Market Rent (FMR), ${name}`,
       value: fmr.rents[key],
       unit: '$/mo',

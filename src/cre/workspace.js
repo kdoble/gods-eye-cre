@@ -3,6 +3,7 @@ import { validateSectionResult } from './contract.js';
 import { refreshNotice } from './refreshNotice.js';
 import { usBounds, parseOverlay } from './imports.js';
 import { validResearchSnapshot } from './reportEvidence.js';
+import { exportMetricRows } from './sections/rents.js';
 
 export const WORKSPACE_KEY = 'gods-eye-cre.workspace.v1';
 export const MAX_CANDIDATES = 5;
@@ -295,6 +296,18 @@ export function csvCell(value) {
   return `"${safe.replaceAll('"', '""')}"`;
 }
 
+// Decorate only rent sections on the way out. Saved snapshots stay untouched.
+function withRentMetadata(candidate) {
+  return {
+    ...candidate,
+    sections: candidate.sections.map((section) =>
+      section.id === 'rents'
+        ? { ...section, values: exportMetricRows(section) }
+        : section,
+    ),
+  };
+}
+
 export function comparisonCsv(candidates) {
   const rows = [
     [
@@ -311,9 +324,12 @@ export function comparisonCsv(candidates) {
       'Note',
       'Source',
       'Fetched',
+      'Provider',
+      'Geography',
+      'Vintage or observation date',
     ],
   ];
-  for (const candidate of candidates)
+  for (const candidate of candidates.map(withRentMetadata))
     for (const section of candidate.sections) {
       const notice = refreshNotice(section);
       for (const value of section.values?.length
@@ -339,8 +355,12 @@ export function comparisonCsv(candidates) {
           item.value,
           item.unit,
           item.note,
-          safeSourceUrl(section.credit?.url),
+          safeSourceUrl(item.sourceUrls?.[0]) ||
+            safeSourceUrl(section.credit?.url),
           section.retrievedAt,
+          item.source || section.credit?.text,
+          item.geography,
+          item.observationDate || item.vintage,
         ]);
       }
     }
