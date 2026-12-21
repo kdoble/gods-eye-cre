@@ -541,6 +541,35 @@ export function buildResearchReport(research) {
 }
 
 function comparisonFact(group, item) {
+  // Saved snapshots include geography and period in display labels. Keep
+  // them with the value so different ZIPs and tracts align by measure.
+  const zori = /^(Zillow rent index \(ZORI\)), (ZIP \d{5}, .+)$/i.exec(
+    item.label,
+  );
+  const tract = /^(.+) \((tract \d{11})\)$/i.exec(item.label);
+  if (zori || tract) {
+    const [, metric, location] = zori || tract;
+    return {
+      label: `${group.title}: ${metric} (${zori ? 'ZIP' : 'tract'})`,
+      text: `${location}: ${item.text}`,
+    };
+  }
+  if (/^HUD Fair Market Rent/i.test(item.label)) {
+    const zip =
+      /^ZIP /i.test(item.geography) || /Small Area FMR, ZIP/i.test(item.text);
+    return {
+      label: `${group.title}: ${item.label} (${zip ? 'ZIP' : 'FMR area'})`,
+      text: item.text,
+    };
+  }
+  if (/^Zillow rent, /i.test(item.label)) {
+    return {
+      label: `${group.title}: ${item.label} (ZIP)`,
+      text: [item.geography, item.period, item.text]
+        .filter(Boolean)
+        .join(' · '),
+    };
+  }
   const category = /^(Grocery|Pharmacy|Retail):/i.exec(item.label)?.[1];
   const driving = /^Drive to /i.test(item.label);
   const label = category || (driving ? 'Drive to major retail' : item.label);
