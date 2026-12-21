@@ -1244,6 +1244,7 @@
       "src/cre/export.js",
       "src/cre/exportCsv.js",
       "src/cre/appVersion.js",
+      "package.json",
       "src/cre/printPage.js",
       "src/cre/labels.js",
       "src/cre/format.js",

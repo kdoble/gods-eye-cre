@@ -3,6 +3,7 @@
 // numeric cells stay numbers, formula-injection guarded). Built from the same
 // export document `buildDossierExport` produces, so JSON and CSV always
 // describe the same snapshot.
+import { exportMetricRows } from './sections/rents.js';
 import { EXPORT_SCHEMA } from './export.js';
 
 export const CSV_SCHEMA = `${EXPORT_SCHEMA}/csv-table@1`;
@@ -167,7 +168,7 @@ export function buildExportRows(exportDoc, { appVersion = '' } = {}) {
       section.status,
       section.message || '',
     ]);
-    for (const item of section.values || []) {
+    for (const item of exportMetricRows(section)) {
       const vintage = inferVintage(item);
       rows.push([
         section.label,
