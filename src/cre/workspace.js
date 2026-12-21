@@ -1,5 +1,6 @@
 // Local, versioned candidate snapshots. No account or remote storage is used.
 import { validateSectionResult } from './contract.js';
+import { refreshNotice } from './refreshNotice.js';
 import { usBounds, parseOverlay } from './imports.js';
 import { validResearchSnapshot } from './reportEvidence.js';
 
@@ -314,7 +315,8 @@ export function comparisonCsv(candidates) {
   ];
   for (const candidate of candidates)
     for (const section of candidate.sections) {
-      for (const item of section.values?.length
+      const notice = refreshNotice(section);
+      for (const value of section.values?.length
         ? section.values
         : [
             {
@@ -322,6 +324,9 @@ export function comparisonCsv(candidates) {
               value: section.message || section.status,
             },
           ]) {
+        const item = notice
+          ? { ...value, note: [notice, value.note].filter(Boolean).join(' ') }
+          : value;
         rows.push([
           candidate.site.address,
           candidate.site.lat,

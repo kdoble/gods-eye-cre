@@ -1243,6 +1243,7 @@
       "src/cre/overlays.js",
       "src/cre/export.js",
       "src/cre/exportCsv.js",
+      "src/cre/refreshNotice.js",
       "src/cre/appVersion.js",
       "src/cre/printPage.js",
       "src/cre/labels.js",
