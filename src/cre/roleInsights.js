@@ -140,6 +140,27 @@ const GROUP_LIMITS = Object.freeze({
 
 const asText = (value) => String(value ?? '').trim();
 
+// Keep one row per key question before filling the remaining slots in source order.
+function prioritizeMarket(items, limit) {
+  const chosen = new Set();
+  for (const pattern of [
+    /^Zillow rent index/i,
+    /^Jobs within/i,
+    /^Median gross rent \(/i,
+    /^HUD Fair Market Rent.*2BR/i,
+    /^HUD Fair Market Rent.*1BR/i,
+    /^HUD Fair Market Rent.*3BR/i,
+    /^Median household income \(/i,
+  ]) {
+    const item = items.find((row) => pattern.test(row.label));
+    if (item) chosen.add(item);
+  }
+  return [...chosen, ...items.filter((row) => !chosen.has(row))].slice(
+    0,
+    limit,
+  );
+}
+
 /**
  * Statuses that mean "no feed reaches this locality" for the crime coverage
  * row (as opposed to a real, possibly zero, incident count). The row's own
@@ -199,6 +220,8 @@ export function buildRoleInsights(snapshot, role = 'investor') {
       .filter(Boolean);
     const items = [];
     const seen = new Set();
+    const market = id === 'market' || id === 'demand';
+    const limit = GROUP_LIMITS[id] || 6;
     for (const entry of entries) {
       const result = entry.result;
       const values = result?.values || [];
@@ -206,7 +229,9 @@ export function buildRoleInsights(snapshot, role = 'investor') {
       const sectionLimit =
         id === 'retail-access' && entry.id === 'destinations'
           ? 3
-          : GROUP_LIMITS[id] || 6;
+          : market
+            ? values.length
+            : limit;
       for (const value of values) {
         if (sectionItems >= sectionLimit) break;
         const label = asText(value.label) || entry.label || entry.id;
@@ -227,7 +252,9 @@ export function buildRoleInsights(snapshot, role = 'investor') {
               ? 'partial'
               : valueStatus || (value.partial ? 'partial' : entry.status),
           sourceStatus: valueStatus,
-          source: asText(result?.credit?.text),
+          source: asText(value.source || result?.credit?.text),
+          geography: asText(value.geography),
+          period: asText(value.observationDate || value.vintage),
           retrievedAt: asText(result?.retrievedAt),
           sourceUrls: [
             ...new Set(
@@ -239,9 +266,9 @@ export function buildRoleInsights(snapshot, role = 'investor') {
           ].filter((url) => !isIrrelevantPilotUrl(id, valueStatus, url)),
         });
         sectionItems += 1;
-        if (items.length >= (GROUP_LIMITS[id] || 6)) break;
+        if (!market && items.length >= limit) break;
       }
-      if (items.length >= (GROUP_LIMITS[id] || 6)) break;
+      if (!market && items.length >= limit) break;
       if (!items.length && result?.message && entry.status !== 'ready') {
         items.push({
           label: entry.label || entry.id,
@@ -275,7 +302,12 @@ export function buildRoleInsights(snapshot, role = 'investor') {
         sourceUrls: [],
       });
     }
-    return { id, title, question, items };
+    return {
+      id,
+      title,
+      question,
+      items: market ? prioritizeMarket(items, limit) : items,
+    };
   });
   return {
     title: copy.title,
