@@ -145,8 +145,94 @@ test('acsZScore: Census z-test with the published MOE converted to a standard er
   assert.equal(acsZScore(null, 1, 2, 3), null);
 });
 
+const zeroBins = Object.fromEntries(
+  [
+    ['incBin', 16],
+    ['rentBin', 24],
+  ].flatMap(([prefix, n]) =>
+    Array.from({ length: n }, (_, i) => [prefix + i, 0]),
+  ),
+);
+
+test('Vacancy requires all 3 counts and pooled medians require complete distributions', () => {
+  const bins = {
+    ...zeroBins,
+    incBin2: 100,
+    rentBin1: 90,
+    vacForRent: 0,
+    vacRentedNotOccupied: 0,
+  };
+  const record = { cur: cur({ renters: 90 }), bins };
+  assert.equal(aggregateAcs([record]).rentalVacancyPct, 0);
+  for (const field of [
+    'vacForRent',
+    'vacRentedNotOccupied',
+    'renters',
+    'incBin3',
+    'rentBin8',
+  ]) {
+    const broken = structuredClone(record);
+    (field === 'renters' ? broken.cur : broken.bins)[field] = null;
+    const m = aggregateAcs([record, broken]);
+    assert.equal(m.rentalVacancyPct === null, !field.includes('Bin'), field);
+    assert.equal(m.pooledMedianHouseholdIncome === null, field === 'incBin3');
+    assert.equal(m.pooledMedianGrossRent === null, field === 'rentBin8');
+  }
+});
+
+test('A five mile ring never mixes vacancy or distribution coverage between batches', async () => {
+  const tracts = Array.from({ length: 151 }, (_, i) => ({
+    geoid: String(48113000001 + i),
+    distanceM: i * 50,
+  }));
+  const bins = {
+    ...zeroBins,
+    incBin2: 100,
+    rentBin1: 90,
+    vacForRent: 10,
+    vacRentedNotOccupied: 0,
+  };
+  for (const missing of [[], [1], [150], [1, 150], ['base']]) {
+    const fetchImpl = async (path) => {
+      const ids = path.split('geoids=')[1]?.split(',');
+      const data = ids
+        ? {
+            ...VINTAGES,
+            binsAvailable: !missing.includes(ids.length),
+            tracts: Object.fromEntries(
+              ids.map((id) => [
+                id,
+                {
+                  cur:
+                    missing.includes('base') && ids.length === 1
+                      ? null
+                      : cur({ renters: 90 }),
+                  bins: missing.includes(ids.length) ? null : bins,
+                },
+              ]),
+            ),
+          }
+        : { tracts };
+      return { ok: true, json: async () => ({ status: 'ready', data }) };
+    };
+    const section = await load(CTX, { fetchImpl });
+    const rate = section.values.find(
+      (v) => v.label === 'Rental vacancy rate (5 mi)',
+    );
+    assert.equal(rate?.value, missing.length ? undefined : 10);
+    if (missing.length) assert.match(section.message, /vacancy/i);
+    for (const name of ['Median gross rent', 'Median household income']) {
+      const row = section.values.find((v) => v.label === name + ' (5 mi)');
+      assert.match(
+        row.note,
+        missing.length ? /weighted mean/ : /pooled median/,
+      );
+    }
+  }
+});
+
 test('DATA-02: pooled median household income and gross rent come from ACS bins, not a mean of tract medians', () => {
-  const bins = { incBin2: 3, incBin3: 5, rentBin1: 3, rentBin2: 5 };
+  const bins = { ...zeroBins, incBin2: 3, incBin3: 5, rentBin1: 3, rentBin2: 5 };
   const m = aggregateAcs([{ cur: cur(), prior: prior(), bins }]);
   assert.equal(
     m.pooledMedianHouseholdIncome,
@@ -165,7 +251,7 @@ test('S1: a ring median in the open-ended top income/rent bin shows "$200,000+" 
   // 600 of 1000 households in the top $200k+ income bin (incBin15), and 600
   // of 1000 renters in the top $3,500+ rent bin (rentBin23): the pooled
   // median falls in the open top bin for both.
-  const bins = { incBin15: 600, incBin0: 400, rentBin23: 600, rentBin0: 400 };
+  const bins = { ...zeroBins, incBin15: 600, incBin0: 400, rentBin23: 600, rentBin0: 400 };
   const m = aggregateAcs([{ cur: cur(), prior: prior(), bins }]);
   assert.ok(isAboveTopBin(m.pooledMedianHouseholdIncome));
   assert.ok(isAboveTopBin(m.pooledMedianGrossRent));
