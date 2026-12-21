@@ -18,7 +18,7 @@ const KEY_SIGNUP_URL = 'https://api.census.gov/data/key_signup.html';
 
 /** How rings are built; repeated in notes so the reader knows the method. */
 export const RING_METHOD =
-  'Centroid-in-ring plus the site tract: a tract counts in full when its Census internal point lies inside the ring, and the tract the site sits in always counts, even when its internal point is farther out. Counts are summed; medians are weighted means of tract medians, not true medians.';
+  'Each tract counts in full when its Census internal point lies inside the ring. The tract the site sits in always counts, even when its internal point is farther out. Income and rent medians use pooled counts when every tract has complete bins. Each row identifies the method used.';
 
 /** Gross rent is not collectible rent, and the dossier must not let it read as one (B-S3-2). */
 export const GROSS_RENT_CAVEAT =
@@ -225,18 +225,15 @@ export const isAboveTopBin = (value) =>
 export const medianOrFloor = (value) =>
   isAboveTopBin(value) ? value.floor : value;
 
-/** Sum one bin field across records' `_bins`; null when no record carried it. */
+/** A suppressed or missing count is not zero. */
 function sumBin(records, key) {
   let total = 0;
-  let seen = false;
   for (const r of records) {
     const v = r._bins?.[key];
-    if (Number.isFinite(v)) {
-      total += v;
-      seen = true;
-    }
+    if (!Number.isFinite(v)) return null;
+    total += v;
   }
-  return seen ? total : null;
+  return records.length ? total : null;
 }
 
 /**
@@ -371,29 +368,31 @@ export function aggregateAcs(records) {
   // DATA-02: pool the B19001/B25063 bins across every tract in the scope and
   // interpolate a true median, instead of a household-weighted mean of tract
   // medians (which ran 3.4 to 10.6 percent high at the review's test site).
-  const haveBins = cur.some((r) => r._bins);
-  const incomeCounts = haveBins
-    ? Array.from({ length: 16 }, (_, i) => sumBin(cur, `incBin${i}`) ?? 0)
-    : null;
-  const pooledMedianHouseholdIncome = incomeCounts
-    ? interpolateMedian(incomeCounts, INCOME_BIN_EDGES)
-    : null;
-  const rentCounts = haveBins
-    ? Array.from({ length: 24 }, (_, i) => sumBin(cur, `rentBin${i}`) ?? 0)
-    : null;
-  const pooledMedianGrossRent = rentCounts
-    ? interpolateMedian(rentCounts, RENT_BIN_EDGES)
-    : null;
+  const complete = cur.length > 0 && cur.length === records.length;
+  function pooledMedian(prefix, edges) {
+    if (!complete) return null;
+    const counts = Array.from({ length: edges.length - 1 }, (_, i) =>
+      sumBin(cur, prefix + i),
+    );
+    return counts.every(Number.isFinite)
+      ? interpolateMedian(counts, edges)
+      : null;
+  }
+  const pooledMedianHouseholdIncome = pooledMedian('incBin', INCOME_BIN_EDGES);
+  const pooledMedianGrossRent = pooledMedian('rentBin', RENT_BIN_EDGES);
 
   // DATA-03: rental vacancy (ACS B25004) is a different, narrower figure than
   // all-housing vacancy (B25002, kept below as vacancyPct): renter-occupied
   // plus for-rent plus rented-not-yet-occupied is the rental housing stock.
-  const rentersSum = sum(cur, (r) => r.renters);
+  const rentersSum =
+    complete && cur.every((r) => Number.isFinite(r.renters))
+      ? sum(cur, (r) => r.renters)
+      : null;
   const vacForRent = sumBin(cur, 'vacForRent');
   const vacRentedNotOccupied = sumBin(cur, 'vacRentedNotOccupied');
+  const vacancyComplete = ok(rentersSum, vacForRent, vacRentedNotOccupied);
   const rentalVacancyPct =
-    ok(rentersSum, vacForRent, vacRentedNotOccupied) &&
-    rentersSum + vacForRent + vacRentedNotOccupied > 0
+    vacancyComplete && rentersSum + vacForRent + vacRentedNotOccupied > 0
       ? (vacForRent / (rentersSum + vacForRent + vacRentedNotOccupied)) * 100
       : null;
 
@@ -447,6 +446,7 @@ export function aggregateAcs(records) {
     rentChangeZ,
     rentMatchedTracts: rentPairs.length,
     rentalVacancyPct,
+    vacancyComplete: records.length ? vacancyComplete : null,
     rentBurdenPct: pct(ratio(cur, burdened, computed)),
     medianAge: weighted(
       cur,
@@ -755,10 +755,12 @@ export async function load(ctx, { signal, fetchImpl } = {}) {
       }),
     );
   }
+  const vacancyGaps = [];
   for (const scope of scopes) {
     const members = tractsInRing(tracts, scope.radiusM, siteTract);
     const withAcs = members.filter((t) => record(t.geoid)?.cur);
-    const inRing = withAcs.map((t) => record(t.geoid));
+    // Retain missing records for coverage checks, even when base ACS failed.
+    const inRing = members.map((t) => record(t.geoid));
     const dropped = members.length - withAcs.length;
     const coverage = ringCoverage(withAcs, scope.radiusM);
     const siteOnly = isSiteTractOnly(members);
@@ -799,8 +801,10 @@ export async function load(ctx, { signal, fetchImpl } = {}) {
         : 'No tract internal point falls inside this ring, so no ring figures are computed. See the tract values.',
     });
     if (!inRing.length) continue;
+    const metrics = aggregateAcs(inRing);
+    if (!metrics.vacancyComplete) vacancyGaps.push(scope.label);
     values.push(
-      ...scopeValues(scopeLabel, aggregateAcs(inRing), {
+      ...scopeValues(scopeLabel, metrics, {
         ...info,
         ring: true,
         areaNote,
@@ -815,6 +819,9 @@ export async function load(ctx, { signal, fetchImpl } = {}) {
       : '';
   const caveats = [
     partial,
+    vacancyGaps.length
+      ? `Rental vacancy withheld for ${vacancyGaps.join(', ')} because some tracts lack required counts`
+      : '',
     tractBody?.data?.truncated
       ? 'Census tract discovery reached its page limit, so the reported area may omit additional tracts'
       : '',
