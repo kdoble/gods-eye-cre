@@ -1,5 +1,6 @@
 // Builds the standalone, asset-free print page for a dossier export (letter portrait, attribution block last) and opens it in a new tab to print.
 import { validResearchSnapshot } from './reportEvidence.js';
+import { refreshNotice } from './refreshNotice.js';
 import { buildRoleInsights } from './roleInsights.js';
 import { buildReportContext } from './reportContext.js';
 import { mapLinks, safeSourceUrl } from './workspace.js';
@@ -117,6 +118,9 @@ export function buildPrintHtml(exportDoc, { autoPrint = true } = {}) {
     site.tractGeoid && ['Tract', site.tractGeoid],
     ['Lat, lon', `${site.lat.toFixed(5)}, ${site.lon.toFixed(5)}`],
     ['Generated', new Date(exportDoc.generatedAt).toLocaleString('en-US')],
+    ...exportDoc.sections
+      .filter(refreshNotice)
+      .map((s) => [s.label, refreshNotice(s)]),
   ]
     .filter(Boolean)
     .map(([k, v]) => `<span>${escapeHtml(k)}: <b>${escapeHtml(v)}</b></span>`)
@@ -591,7 +595,16 @@ export function buildComparisonHtml(
         )
         .join('');
       const meta = `<tr><th scope="row">Selected area</th>${cells((c) => `${[1, 3, 5].includes(c.radiusMiles) ? c.radiusMiles : 1} mi; ${c.site.locationConfirmed ? 'point confirmed' : 'point estimated'}`)}</tr><tr><th scope="row">Snapshot</th>${cells((c) => escapeHtml(c.generatedAt))}</tr><tr><th scope="row">Analyst next step</th>${cells((c) => escapeHtml(c.analyst?.nextStep || 'Not entered'))}</tr>`;
-      return `<div class="comparison-block"><h2>${role === 'developer' ? 'Developer' : 'Investor'} comparison</h2><div class="compare-wrap"><table class="compare"><thead><tr><th scope="col">Screening question</th>${group.map((c) => `<th scope="col">${escapeHtml(c.site.address)}</th>`).join('')}</tr></thead><tbody>${meta}${rows}</tbody></table></div></div>`;
+      const notices = group.map((c) =>
+        c.sections
+          .filter(refreshNotice)
+          .map((s) => `${s.label}: ${refreshNotice(s)}`)
+          .join(' '),
+      );
+      const warning = notices.some(Boolean)
+        ? `<tr><th scope="row">Refresh warnings</th>${cells((c, i) => escapeHtml(notices[i]))}</tr>`
+        : '';
+      return `<div class="comparison-block"><h2>${role === 'developer' ? 'Developer' : 'Investor'} comparison</h2><div class="compare-wrap"><table class="compare"><thead><tr><th scope="col">Screening question</th>${group.map((c) => `<th scope="col">${escapeHtml(c.site.address)}</th>`).join('')}</tr></thead><tbody>${meta}${warning}${rows}</tbody></table></div></div>`;
     })
     .join('');
   const appendix = candidates

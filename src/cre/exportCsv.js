@@ -4,6 +4,7 @@
 // export document `buildDossierExport` produces, so JSON and CSV always
 // describe the same snapshot.
 import { EXPORT_SCHEMA } from './export.js';
+import { refreshNotice } from './refreshNotice.js';
 
 export const CSV_SCHEMA = `${EXPORT_SCHEMA}/csv-table@1`;
 
@@ -153,6 +154,7 @@ export function buildExportRows(exportDoc, { appVersion = '' } = {}) {
     [...COLUMNS],
   ];
   for (const section of exportDoc?.sections ?? []) {
+    const notice = refreshNotice(section);
     const sourceUrl = section.sourceUrls?.[0] || section.credit?.url || '';
     rows.push([
       section.label,
@@ -165,7 +167,7 @@ export function buildExportRows(exportDoc, { appVersion = '' } = {}) {
       sourceUrl,
       section.retrievedAt || '',
       section.status,
-      section.message || '',
+      [notice, section.message].filter(Boolean).join(' '),
     ]);
     for (const item of section.values || []) {
       const vintage = inferVintage(item);
@@ -183,7 +185,10 @@ export function buildExportRows(exportDoc, { appVersion = '' } = {}) {
         (item.sourceUrls && item.sourceUrls[0]) || sourceUrl,
         section.retrievedAt || '',
         section.status,
-        noteWithVintageFlag(item.note, vintage),
+        noteWithVintageFlag(
+          [notice, item.note].filter(Boolean).join(' '),
+          vintage,
+        ),
       ]);
     }
   }
